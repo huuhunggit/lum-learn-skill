@@ -1,5 +1,5 @@
-/* LỤM LEARN SKILL PWA v3.0 — Service Worker */
-const CACHE_NAME = "lum-learn-skill-pwa-v3.1";
+/* LỤM LEARN SKILL PWA v3.2 — Service Worker */
+const CACHE_NAME = "lum-learn-skill-pwa-v3.2";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -15,7 +15,6 @@ const APP_SHELL = [
 ];
 const DB_NAME = "lum-learn-skill-share-db";
 const STORE_NAME = "shares";
-
 function openShareDb() {
   return new Promise((resolve, reject) => {
     const req = indexedDB.open(DB_NAME, 1);
@@ -24,7 +23,6 @@ function openShareDb() {
     req.onerror = () => reject(req.error);
   });
 }
-
 async function saveSharedPayload(record) {
   const db = await openShareDb();
   return new Promise((resolve, reject) => {
@@ -34,15 +32,12 @@ async function saveSharedPayload(record) {
     tx.onerror = () => reject(tx.error);
   });
 }
-
 self.addEventListener("install", (event) => {
-  event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(APP_SHELL)).then(() => self.skipWaiting()));
+  event.waitUntil(caches.open(CACHE_NAME).then((c) => c.addAll(APP_SHELL.map(path => new Request(path, {cache: "reload"})))).then(() => self.skipWaiting()));
 });
-
 self.addEventListener("activate", (event) => {
-  event.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k !== CACHE_NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
+  event.waitUntil(caches.keys().then((ks) => Promise.all(ks.filter((k) => k.startsWith("lum-learn-skill-pwa-") && k !== CACHE_NAME).map((k) => caches.delete(k)))).then(() => self.clients.claim()));
 });
-
 self.addEventListener("fetch", (event) => {
   const url = new URL(event.request.url);
   if (event.request.method === "POST" && url.pathname.endsWith("/share-target")) {
@@ -58,11 +53,29 @@ self.addEventListener("fetch", (event) => {
     return;
   }
   if (event.request.method !== "GET" || url.origin !== self.location.origin) return;
-  event.respondWith(caches.match(event.request).then((cached) => {
-    const fp = fetch(event.request).then((r) => {
-      if (r && r.ok) { const copy = r.clone(); caches.open(CACHE_NAME).then((c) => c.put(event.request, copy)); }
-      return r;
-    }).catch(() => cached);
-    return cached || fp;
-  }));
+  // Only cache public shell assets, never API or shared query data.
+  const asset = APP_SHELL.find(path => new URL(path, self.registration.scope).pathname === url.pathname);
+  if (!asset || event.request.headers.has("range")) return;
+  event.respondWith(networkFirst(event.request, asset));
 });
+
+async function networkFirst(request, asset) {
+  let response;
+  try {
+    response = await fetch(request, {cache: "no-cache"});
+  } catch (error) {
+    const cached = await caches.match(asset, {cacheName: CACHE_NAME});
+    if (cached) return cached;
+    throw error;
+  }
+  if (response.status >= 500) {
+    return (await caches.match(asset, {cacheName: CACHE_NAME}).catch(() => null)) || response;
+  }
+  if (response.status === 200 && !response.redirected && !/no-store|private/i.test(response.headers.get("Cache-Control") || "")) {
+    try {
+      const cache = await caches.open(CACHE_NAME);
+      await cache.put(asset, response.clone());
+    } catch (_) { /* Quota failures must not prevent online use. */ }
+  }
+  return response;
+}
