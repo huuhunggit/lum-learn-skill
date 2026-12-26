@@ -1,4 +1,4 @@
-/* LỤM LEARN SKILL PWA v3.0 — Gmail OTP → Auto Drive Folder Picker → Per-User AI Agents */
+/* LỤM LEARN SKILL PWA v4.0 — Gmail OTP → Smart Classifier → 2-Way Skill Sync */
 const CFG_KEY = "lum_learn_skill_cfg_v3";
 const QUEUE_KEY = "lum_learn_skill_queue_v3";
 const SHARE_DB = "lum-learn-skill-share-db";
@@ -31,12 +31,33 @@ const state = {
   rating: 4,
   attachedFile: null,
   vaultFilterMedia: "ALL",
+  vaultStage: "ALL",
+  lastVaultSyncAt: 0,
+  isSyncingVault: false,
   vaultItems: [],
   deferredInstallPrompt: null
 };
 
 const $ = (id) => document.getElementById(id);
 const escapeHtml = (s) => String(s || "").replace(/[&<>"']/g, (c) => ({ "&": "&amp;", "<": "&lt;", ">": "&gt;", '"': "&quot;", "'": "&#39;" }[c]));
+const normalizeStatus = (s) => String(s || "").trim().toUpperCase();
+const parseList = (val) => {
+  if (Array.isArray(val)) return val.map((x) => String(x || "").trim()).filter(Boolean);
+  return String(val || "").split(",").map((x) => x.trim()).filter(Boolean);
+};
+
+function diagnoseErr(err) {
+  const clf = globalThis.LUM_SMART_CLASSIFIER;
+  if (clf && typeof clf.diagnoseError === "function") {
+    return clf.diagnoseError(err);
+  }
+  const msg = String((err && (err.message || err.error)) || err || "Lỗi không xác định").trim();
+  return {
+    short_reason: msg.slice(0, 140),
+    fix_hint: "Kiểm tra lại kết nối và bấm Thử lại.",
+    retryable: true
+  };
+}
 
 function loadCfg() {
   const pkg = globalThis.LUM_DEFAULT_CONFIG || {};
@@ -63,8 +84,8 @@ function isReady() {
   return Boolean(state.cfg.webhookUrl && state.cfg.token);
 }
 
-function setStatus(el, html, cls = "") { el.className = `status-msg ${cls}`; el.innerHTML = html; }
-function showToast(msg) { const t = $("setupToast"); t.textContent = msg; t.classList.remove("hidden"); setTimeout(() => t.classList.add("hidden"), 5500); }
+function setStatus(el, html, cls = "") { if (!el) return; el.className = `status-msg ${cls}`; el.innerHTML = html; }
+function showToast(msg) { const t = $("setupToast"); if (!t) return; t.textContent = msg; t.classList.remove("hidden"); setTimeout(() => t.classList.add("hidden"), 5500); }
 
 function syncUi() {
   const ready = isReady();
@@ -81,7 +102,7 @@ function syncUi() {
   }
   $("bottomNav").classList.toggle("hidden", !ready);
 
-  if (!$("advUrl").value) $("advUrl").value = state.cfg.webhookUrl || "";
+  if ($("advUrl") && !$("advUrl").value) $("advUrl").value = state.cfg.webhookUrl || "";
   $("wsCardName").textContent = state.cfg.workspaceName || "Workspace";
   $("wsRoleBadge").textContent = state.cfg.role || "USER";
   $("wsCardOwner").textContent = `${state.cfg.ownerName || "-"} ${state.cfg.email ? "• " + state.cfg.email : ""}`;
@@ -91,14 +112,19 @@ function syncUi() {
   const sl = $("wsSheetLink");
   if (state.cfg.spreadsheetUrl && state.cfg.role === "ADMIN") { sl.href = state.cfg.spreadsheetUrl; sl.classList.remove("hidden"); } else sl.classList.add("hidden");
 
-  const isAdmin = state.cfg.role === "ADMIN";
-  $("adminCard").classList.toggle("hidden", !isAdmin);
-  $("filterWorkspace").classList.toggle("hidden", !isAdmin);
-  if (isAdmin) {
-    $("admJoinCode").value = state.cfg.joinCode || "LUM2026";
-    $("admAllowSignup").checked = state.cfg.allowSelfSignup !== false;
-  }
+  updateWorkspaceFilterOptions();
   renderAiGrid("settingsAiGrid", state.settingsAiTargets);
+}
+
+function updateWorkspaceFilterOptions() {
+  const fWs = $("filterWorkspace");
+  if (!fWs) return;
+  const wss = Array.from(new Set(state.vaultItems.map((i) => i.workspace_name).filter(Boolean)));
+  const cur = fWs.value || "ALL";
+  fWs.innerHTML = `<option value="ALL">Mọi Workspace</option>` + wss.map((w) => `<option value="${escapeHtml(w)}" ${w === cur ? "selected" : ""}>${escapeHtml(w)}</option>`).join("");
+  const multiWs = wss.length > 1;
+  fWs.classList.toggle("hidden", !multiWs);
+  if (!multiWs) fWs.value = "ALL";
 }
 
 function renderAiGrid(containerId, targetSet) {
@@ -196,10 +222,109 @@ function loadQueue() { try { return JSON.parse(localStorage.getItem(QUEUE_KEY) |
 function saveQueue(q) { localStorage.setItem(QUEUE_KEY, JSON.stringify(q.slice(-40))); updateQueueBadges(); }
 function updateQueueBadges() {
   const c = loadQueue().length;
-  $("offlineBadge").textContent = `${c} chờ`;
-  $("offlineBadge").classList.toggle("hidden", c === 0);
-  $("queueBanner").classList.toggle("hidden", c === 0);
-  if (c > 0) $("queueBannerText").textContent = `Có ${c} mục chờ mạng để gửi lại.`;
+  const badge = $("offlineBadge");
+  if (badge) {
+    badge.textContent = `${c} chờ`;
+    badge.classList.toggle("hidden", c === 0);
+  }
+  renderQueueSection();
+}
+
+function renderQueueSection() {
+  const box = $("queueSection");
+  if (!box) return;
+  const q = loadQueue();
+  if (!q.length) {
+    box.innerHTML = "";
+    box.classList.add("hidden");
+    return;
+  }
+  box.classList.remove("hidden");
+  const headHtml = `
+    <div class="queue-head">
+      <span>⚠️ ${q.length} mục chờ gửi lại</span>
+      ${q.length > 1 ? `<button type="button" class="btn-mini btn-retry-all">🔄 Gửi lại tất cả</button>` : ""}
+    </div>
+  `;
+  const cardsHtml = q.map((it, idx) => {
+    const p = it.payload || {};
+    const title = p.title || p.url || "(Không tiêu đề)";
+    const timeStr = it.at ? new Date(it.at).toLocaleString("vi-VN", { hour12: false, hour: "2-digit", minute: "2-digit", day: "2-digit", month: "2-digit" }) : "";
+    const reason = it.errorReason || "Chưa gửi được tới máy chủ Google";
+    const hint = it.fixHint || "Kiểm tra kết nối mạng và bấm Gửi lại.";
+    return `
+      <div class="queue-card" data-qidx="${idx}">
+        <div class="queue-card-top">
+          <div class="queue-title">${escapeHtml(title)}</div>
+          ${timeStr ? `<span class="queue-time">${escapeHtml(timeStr)}</span>` : ""}
+        </div>
+        ${p.url ? `<div class="queue-url">${escapeHtml(p.url)}</div>` : ""}
+        <div class="queue-reason"><strong>Lý do:</strong> ${escapeHtml(reason)}</div>
+        <div class="queue-hint">💡 ${escapeHtml(hint)}</div>
+        <div class="queue-actions">
+          <button type="button" class="btn-mini btn-retry-one" data-idx="${idx}">🔄 Gửi lại</button>
+          <button type="button" class="btn-mini-danger btn-del-one" data-idx="${idx}">🗑️ Xóa</button>
+        </div>
+      </div>
+    `;
+  }).join("");
+  box.innerHTML = headHtml + cardsHtml;
+
+  const retryAllBtn = box.querySelector(".btn-retry-all");
+  if (retryAllBtn) {
+    retryAllBtn.onclick = async () => {
+      retryAllBtn.disabled = true;
+      retryAllBtn.textContent = "Đang gửi...";
+      const cur = loadQueue(), rem = [];
+      let ok = 0;
+      for (const it of cur) {
+        try {
+          await apiPost(it.payload);
+          ok++;
+        } catch (err) {
+          const d = diagnoseErr(err);
+          rem.push({ ...it, at: Date.now(), errorReason: d.short_reason, fixHint: d.fix_hint });
+        }
+      }
+      saveQueue(rem);
+      showToast(rem.length ? `Đã gửi lại ${ok} mục, còn ${rem.length} mục lỗi.` : `✅ Đã gửi lại thành công ${ok} mục!`);
+      if (ok) fetchVault(true);
+    };
+  }
+
+  box.querySelectorAll(".btn-retry-one").forEach((btn) => {
+    btn.onclick = async () => {
+      const idx = Number(btn.dataset.idx);
+      const cur = loadQueue();
+      const target = cur[idx];
+      if (!target) return;
+      btn.disabled = true;
+      btn.textContent = "Đang gửi...";
+      try {
+        await apiPost(target.payload);
+        cur.splice(idx, 1);
+        saveQueue(cur);
+        showToast("✅ Đã gửi lại mục thành công!");
+        fetchVault(true);
+      } catch (err) {
+        const d = diagnoseErr(err);
+        cur[idx] = { ...target, at: Date.now(), errorReason: d.short_reason, fixHint: d.fix_hint };
+        saveQueue(cur);
+        showToast(`⚠️ ${d.short_reason}`);
+      }
+    };
+  });
+
+  box.querySelectorAll(".btn-del-one").forEach((btn) => {
+    btn.onclick = () => {
+      const idx = Number(btn.dataset.idx);
+      const cur = loadQueue();
+      if (idx < 0 || idx >= cur.length) return;
+      cur.splice(idx, 1);
+      saveQueue(cur);
+      showToast("Đã xóa mục khỏi hàng chờ.");
+    };
+  });
 }
 
 function readAndClearSharedPayload() {
@@ -286,8 +411,15 @@ function autoClassifyFromInputs() {
   const url = $("urlInput").value.trim(), title = $("titleInput").value.trim(), text = $("textInput").value.trim();
   $("detectedSource").textContent = LUM_TAXONOMY.detectSource(url);
   if (!state.attachedFile && (url || text)) {
-    const g = LUM_TAXONOMY.guessClassification(url, title, text);
-    state.mediaType = g.media_type; state.subCategory = g.sub_category; state.skillTags = new Set(g.skill_tags); renderCapturePickers();
+    const clf = globalThis.LUM_SMART_CLASSIFIER;
+    const g = (clf && typeof clf.classifyContent === "function")
+      ? clf.classifyContent({ url, title, text })
+      : LUM_TAXONOMY.guessClassification(url, title, text);
+    if (!title && g.title) $("titleInput").value = g.title;
+    state.mediaType = String(g.media_type || state.mediaType).toUpperCase();
+    state.subCategory = String(g.sub_category || state.subCategory).toLowerCase();
+    state.skillTags = new Set(Array.isArray(g.skill_tags) && g.skill_tags.length ? g.skill_tags : ["#hook-title"]);
+    renderCapturePickers();
   }
 }
 
@@ -308,9 +440,20 @@ async function handleSave() {
   const btn = $("saveBtn"), st = $("captureStatus");
   const url = $("urlInput").value.trim(), title = $("titleInput").value.trim(), text = $("textInput").value.trim(), note = $("noteInput").value.trim();
   if (!url && !title && !text && !note && !state.attachedFile) return setStatus(st, "Hãy dán link, nhập chữ hoặc chọn file.", "err");
+  let finalTitle = title;
+  if (!finalTitle) {
+    if (!state.attachedFile && (url || text)) {
+      const clf = globalThis.LUM_SMART_CLASSIFIER;
+      if (clf && typeof clf.classifyContent === "function") {
+        const g = clf.classifyContent({ url, title, text });
+        finalTitle = g.title || "";
+      }
+    }
+    if (!finalTitle) finalTitle = text.slice(0, 90) || note.slice(0, 90) || (state.attachedFile ? state.attachedFile.name : "");
+  }
   const payload = {
     action: "capture", device: detectDevice(), url,
-    title: title || text.slice(0, 90) || note.slice(0, 90) || (state.attachedFile ? state.attachedFile.name : ""),
+    title: finalTitle,
     text: text.slice(0, 480), full_text: text, user_note: note,
     media_type: state.mediaType, sub_category: $("captureSubSelect").value,
     skill_tags: Array.from(state.skillTags), rating: state.rating, ai_targets: Array.from(state.settingsAiTargets)
@@ -322,31 +465,79 @@ async function handleSave() {
     setStatus(st, `✅ Đã lưu <strong>${escapeHtml(res.id)}</strong>${res.duplicate ? " (đã cập nhật)" : ""}${res.drive_file_url ? ` — <a href="${escapeHtml(res.drive_file_url)}" target="_blank">Mở Drive</a>` : ""}`, "ok");
     $("urlInput").value = ""; $("titleInput").value = ""; $("noteInput").value = ""; $("textInput").value = ""; $("fileInput").value = "";
     state.attachedFile = null; $("mediaPreview").classList.add("hidden"); $("clearFileBtn").classList.add("hidden"); $("sharedNotice").classList.add("hidden");
+    fetchVault(true);
   } catch (err) {
-    const q = loadQueue(); q.push({ payload, at: Date.now() }); saveQueue(q);
-    setStatus(st, `⚠️ Lỗi mạng (${escapeHtml(err.message)}). Đã lưu hàng chờ offline!`, "err");
+    const d = diagnoseErr(err);
+    const q = loadQueue();
+    q.push({ payload, at: Date.now(), errorReason: d.short_reason, fixHint: d.fix_hint });
+    saveQueue(q);
+    setStatus(st, `⚠️ ${escapeHtml(d.short_reason)}.<br><span class="muted-sm">💡 ${escapeHtml(d.fix_hint)} (Đã lưu hàng chờ ở Kho &amp; Lịch sử)</span>`, "err");
   } finally { btn.disabled = false; btn.textContent = "⚡ Lưu vào Workspace"; }
 }
 
 /* ---------- Vault Gallery ---------- */
+function syncStageCards() {
+  document.querySelectorAll(".stat-box[data-stage]").forEach((btn) => {
+    btn.classList.toggle("active", btn.dataset.stage === state.vaultStage);
+  });
+}
+
 function initVaultFilters() {
   const pills = $("vaultTypePills");
   pills.innerHTML = [{ id: "ALL", label_vi: "Tất cả", icon: "✨" }, ...LUM_TAXONOMY.media_types]
     .map((m) => `<button type="button" class="pill ${state.vaultFilterMedia === m.id ? "active" : ""}" data-m="${m.id}">${m.icon} ${m.label_vi}</button>`).join("");
-  pills.querySelectorAll(".pill").forEach((b) => { b.onclick = () => { state.vaultFilterMedia = b.dataset.m; initVaultFilters(); populateFilterSubs(); renderVaultList(); }; });
+  pills.querySelectorAll(".pill").forEach((b) => {
+    b.onclick = () => {
+      state.vaultFilterMedia = b.dataset.m;
+      initVaultFilters();
+      populateFilterSubs();
+      renderVaultList();
+    };
+  });
   $("filterTag").innerHTML = `<option value="ALL">Mọi kỹ năng</option>` + LUM_TAXONOMY.skill_tags.map((t) => `<option value="${t.id}">${escapeHtml(t.label_vi)}</option>`).join("");
+  syncStageCards();
 }
+
 function populateFilterSubs() {
   let list = [];
+  const fSubEl = $("filterSub");
+  const prev = fSubEl ? fSubEl.value : "ALL";
   if (state.vaultFilterMedia === "ALL") Object.keys(LUM_TAXONOMY.sub_categories).forEach((k) => { list = list.concat(LUM_TAXONOMY.sub_categories[k]); });
   else list = LUM_TAXONOMY.sub_categories[state.vaultFilterMedia] || [];
-  $("filterSub").innerHTML = `<option value="ALL">Mọi thể loại con</option>` + list.map((s) => `<option value="${s.id}">${escapeHtml(s.label_vi)}</option>`).join("");
+  fSubEl.innerHTML = `<option value="ALL">Mọi thể loại con</option>` + list.map((s) => `<option value="${s.id}" ${s.id === prev ? "selected" : ""}>${escapeHtml(s.label_vi)}</option>`).join("");
 }
-async function fetchVault() {
-  const box = $("vaultList"); box.innerHTML = `<div class="empty-state">Đang tải dữ liệu...</div>`;
+
+function renderPipelineSteps(status) {
+  const st = normalizeStatus(status);
+  let level = 1;
+  if (st === "ANALYZED") level = 2;
+  else if (st === "DISTILLED_TO_SKILL") level = 3;
+  const cls = (n) => {
+    if (level === 3 && n === 3) return "p-step done distilled";
+    if (n < level) return "p-step done";
+    if (n === level) return "p-step done current";
+    return "p-step";
+  };
+  return `<div class="pipeline-steps" aria-label="Tiến trình nạp Skill">
+    <span class="${cls(1)}">① Đã lưu</span>
+    <span class="p-arrow">→</span>
+    <span class="${cls(2)}">② Phân tích</span>
+    <span class="p-arrow">→</span>
+    <span class="${cls(3)}">③ Vào Skill</span>
+  </div>`;
+}
+
+async function fetchVault(silent = false) {
+  if (!isReady() || state.isSyncingVault) return;
+  const isSilent = silent === true;
+  state.isSyncingVault = true;
+  const box = $("vaultList"), syncEl = $("vaultSyncStatus");
+  if (!isSilent || !state.vaultItems.length) box.innerHTML = `<div class="empty-state">Đang tải dữ liệu...</div>`;
+  if (syncEl) syncEl.textContent = "🔄 Đang đồng bộ 2 chiều với Kho & Skill...";
   try {
     const res = await apiPost({ action: "list", limit: 150 });
     state.vaultItems = res.items || [];
+    state.lastVaultSyncAt = Date.now();
     if (res.user) {
       Object.assign(state.cfg, {
         ownerName: res.user.owner_name, email: res.user.email || state.cfg.email, workspaceName: res.user.workspace_name,
@@ -357,38 +548,93 @@ async function fetchVault() {
       if (res.user.ai_targets) state.settingsAiTargets = new Set(res.user.ai_targets);
       if (res.admin_config) { state.cfg.joinCode = res.admin_config.join_code; state.cfg.allowSelfSignup = res.admin_config.allow_self_signup; }
       saveCfg();
+    } else {
+      updateWorkspaceFilterOptions();
     }
-    const wss = Array.from(new Set(state.vaultItems.map((i) => i.workspace_name).filter(Boolean)));
-    const fWs = $("filterWorkspace"); const cur = fWs.value || "ALL";
-    fWs.innerHTML = `<option value="ALL">Mọi Workspace</option>` + wss.map((w) => `<option value="${escapeHtml(w)}" ${w === cur ? "selected" : ""}>${escapeHtml(w)}</option>`).join("");
     $("stTotal").textContent = state.vaultItems.length;
-    $("stInbox").textContent = state.vaultItems.filter((i) => i.status === "INBOX" || i.status === "MEDIA_READY").length;
-    $("stAnalyzed").textContent = state.vaultItems.filter((i) => i.status === "ANALYZED").length;
-    $("stDistilled").textContent = state.vaultItems.filter((i) => i.status === "DISTILLED_TO_SKILL").length;
+    $("stInbox").textContent = state.vaultItems.filter((i) => { const s = normalizeStatus(i.status); return !s || s === "INBOX" || s === "MEDIA_READY"; }).length;
+    $("stAnalyzed").textContent = state.vaultItems.filter((i) => normalizeStatus(i.status) === "ANALYZED").length;
+    $("stDistilled").textContent = state.vaultItems.filter((i) => normalizeStatus(i.status) === "DISTILLED_TO_SKILL").length;
+    const ts = new Date(state.lastVaultSyncAt).toLocaleTimeString("vi-VN", { hour12: false });
+    if (syncEl) syncEl.textContent = `✅ Đã đồng bộ lúc ${ts}`;
     renderVaultList();
-  } catch (err) { box.innerHTML = `<div class="empty-state">❌ ${escapeHtml(err.message)}</div>`; }
+  } catch (err) {
+    const d = diagnoseErr(err);
+    if (syncEl) syncEl.textContent = `⚠️ Lỗi đồng bộ: ${d.short_reason}`;
+    if (!isSilent || !state.vaultItems.length) {
+      box.innerHTML = `<div class="empty-state">❌ ${escapeHtml(d.short_reason)}<div class="muted-sm" style="margin-top:6px">💡 ${escapeHtml(d.fix_hint)}</div></div>`;
+    }
+  } finally {
+    state.isSyncingVault = false;
+  }
 }
+
 function renderVaultList() {
-  const box = $("vaultList"), q = $("vaultSearch").value.trim().toLowerCase(), fSub = $("filterSub").value, fTag = $("filterTag").value.toLowerCase(), fSt = $("filterStatus").value, fWs = $("filterWorkspace").value;
+  const box = $("vaultList");
+  const q = (($("vaultSearch") && $("vaultSearch").value) || "").trim().toLowerCase();
+  const fSub = ($("filterSub") && $("filterSub").value) || "ALL";
+  const fTag = ($("filterTag") && $("filterTag").value) || "ALL";
+  const fWsEl = $("filterWorkspace");
+  const fWs = (fWsEl && !fWsEl.classList.contains("hidden") && fWsEl.value) || "ALL";
+
   const list = state.vaultItems.filter((it) => {
-    if (state.vaultFilterMedia !== "ALL" && it.media_type !== state.vaultFilterMedia) return false;
-    if (fSub !== "ALL" && it.sub_category !== fSub) return false;
-    if (fTag !== "ALL" && String(it.skill_tags || "").toLowerCase().indexOf(fTag) === -1) return false;
-    if (fSt !== "ALL" && it.status !== fSt) return false;
-    if (state.cfg.role === "ADMIN" && fWs !== "ALL" && it.workspace_name !== fWs) return false;
-    if (q && !`${it.id} ${it.title} ${it.user_note} ${it.text_excerpt} ${it.url} ${it.skill_tags} ${it.workspace_name}`.toLowerCase().includes(q)) return false;
+    const mt = String(it.media_type || "").trim().toUpperCase();
+    const sub = String(it.sub_category || "").trim().toLowerCase();
+    const st = normalizeStatus(it.status);
+
+    if (state.vaultFilterMedia !== "ALL" && mt !== String(state.vaultFilterMedia).toUpperCase()) return false;
+    if (fSub !== "ALL" && sub !== fSub.toLowerCase()) return false;
+    if (fTag !== "ALL" && String(it.skill_tags || "").toLowerCase().indexOf(fTag.toLowerCase()) === -1) return false;
+    if (state.vaultStage === "PENDING" && !(!st || st === "INBOX" || st === "MEDIA_READY")) return false;
+    if (state.vaultStage === "ANALYZED" && st !== "ANALYZED") return false;
+    if (state.vaultStage === "DISTILLED" && st !== "DISTILLED_TO_SKILL") return false;
+    if (fWs !== "ALL" && it.workspace_name !== fWs) return false;
+    if (q && !`${it.id} ${it.title} ${it.user_note} ${it.text_excerpt} ${it.url} ${it.skill_tags} ${it.workspace_name} ${it.target_skill || ""}`.toLowerCase().includes(q)) return false;
     return true;
   });
-  if (!list.length) { box.innerHTML = `<div class="empty-state">Chưa có mục nào khớp bộ lọc.</div>`; return; }
-  box.innerHTML = list.map((it) => `
-    <article class="v-card">
+
+  const sumEl = $("vaultFilterSummary");
+  if (sumEl) {
+    sumEl.textContent = state.vaultItems.length ? `Hiện ${list.length}/${state.vaultItems.length} mục` : "";
+  }
+
+  if (!list.length) {
+    box.innerHTML = `<div class="empty-state">Chưa có mục nào khớp bộ lọc.</div>`;
+    return;
+  }
+
+  box.innerHTML = list.map((it) => {
+    const st = normalizeStatus(it.status);
+    const mtDisplay = String(it.media_type || "TEXT").trim().toUpperCase();
+    const subId = String(it.sub_category || "").trim().toLowerCase();
+    const subDisplay = subId ? LUM_TAXONOMY.subLabel(mtDisplay, subId) : "";
+    const tagChips = parseList(it.skill_tags).map((t) => `<span class="v-tag-chip">${escapeHtml(t)}</span>`).join("");
+
+    let skillBlock = "";
+    if (st === "DISTILLED_TO_SKILL") {
+      const aiIds = parseList(it.ai_targets);
+      const effectiveAis = aiIds.length ? aiIds : (state.cfg.aiTargets || []);
+      const aiPills = effectiveAis.map((id) => `<span class="ai-pill">${escapeHtml(LUM_TAXONOMY.aiLabel(id))}</span>`).join("");
+      skillBlock = `<div class="skill-sync-row">
+        <span class="skill-sync-pill">⚡ Đã đồng bộ Skill: ${escapeHtml(it.target_skill || "Skill cá nhân")}</span>
+        ${aiPills ? `<div class="ai-badges inline">${aiPills}</div>` : ""}
+      </div>`;
+    } else if (!st || st === "INBOX" || st === "MEDIA_READY") {
+      skillBlock = `<div class="pending-sync-pill">📥 Đã lưu — Tự động chờ nạp Skill</div>`;
+    }
+
+    return `
+    <article class="v-card ${st === "DISTILLED_TO_SKILL" ? "is-distilled" : ""}">
       <div class="v-head"><span><strong>${escapeHtml(it.id)}</strong> • ${escapeHtml(it.source)} • ${escapeHtml(it.workspace_name)}</span><span>${escapeHtml((it.created_at || "").slice(0, 16))}</span></div>
       <div class="v-title">${escapeHtml(it.title || "(Không tiêu đề)")}</div>
+      ${renderPipelineSteps(st)}
+      ${skillBlock}
       ${it.user_note ? `<div class="v-note">💡 ${escapeHtml(it.user_note)}</div>` : ""}
       ${it.text_excerpt ? `<div class="v-excerpt">${escapeHtml(it.text_excerpt.slice(0, 170))}${it.text_excerpt.length > 170 ? "…" : ""}</div>` : ""}
       <div class="v-meta">
-        <span class="status-badge ${escapeHtml(it.status)}">${escapeHtml(LUM_TAXONOMY.statuses[it.status] || it.status)}</span>
-        <span class="tag-badge">${escapeHtml(it.media_type)} / ${escapeHtml(LUM_TAXONOMY.subLabel(it.media_type, it.sub_category))}</span>
+        <span class="status-badge ${escapeHtml(st || "INBOX")}">${escapeHtml(LUM_TAXONOMY.statuses[st] || st || "Mới lưu")}</span>
+        <span class="tag-badge">${escapeHtml(mtDisplay)}${subDisplay ? ` / ${escapeHtml(subDisplay)}` : ""}</span>
+        ${tagChips}
       </div>
       <div class="v-foot">
         <div class="v-links">
@@ -398,13 +644,31 @@ function renderVaultList() {
         </div>
         <div class="stars">${[1, 2, 3, 4, 5].map((n) => `<button type="button" class="star sm ${n <= (it.rating || 0) ? "active" : ""}" data-id="${escapeHtml(it.id)}" data-rate="${n}">★</button>`).join("")}</div>
       </div>
-    </article>`).join("");
+    </article>`;
+  }).join("");
+
   box.querySelectorAll(".star[data-id]").forEach((btn) => {
     btn.onclick = async () => {
-      try { await apiPost({ action: "update", id: btn.dataset.id, rating: Number(btn.dataset.rate) }); const t = state.vaultItems.find((x) => x.id === btn.dataset.id); if (t) t.rating = Number(btn.dataset.rate); renderVaultList(); }
-      catch (err) { showToast("Lỗi cập nhật sao: " + err.message); }
+      try {
+        await apiPost({ action: "update", id: btn.dataset.id, rating: Number(btn.dataset.rate) });
+        const t = state.vaultItems.find((x) => x.id === btn.dataset.id);
+        if (t) t.rating = Number(btn.dataset.rate);
+        renderVaultList();
+      } catch (err) {
+        const d = diagnoseErr(err);
+        showToast("Lỗi cập nhật sao: " + d.short_reason);
+      }
     };
   });
+}
+
+function maybeAutoSyncVault() {
+  if (!isReady() || document.visibilityState !== "visible") return;
+  if (Date.now() - state.lastVaultSyncAt < 15000) return;
+  const vaultView = $("view-vault");
+  if ((vaultView && vaultView.classList.contains("active")) || state.vaultItems.length > 0) {
+    fetchVault(true);
+  }
 }
 
 function switchView(name) {
@@ -413,7 +677,7 @@ function switchView(name) {
   $(`view-${name}`).classList.add("active");
   const navBtn = document.querySelector(`.nav-btn[data-view="${name}"]`);
   if (navBtn) navBtn.classList.add("active");
-  if (name === "vault" && !state.vaultItems.length) fetchVault();
+  if (name === "vault") fetchVault(state.vaultItems.length > 0);
 }
 
 /* ---------- Onboarding Handlers ---------- */
@@ -421,7 +685,8 @@ function initOnboarding() {
   const sendOtp = async () => {
     const email = $("obEmail").value.trim().toLowerCase();
     const join_code = $("obJoinCode").value.trim();
-    const webhookUrl = ($("advUrl").value.trim() || state.cfg.webhookUrl);
+    const advUrlEl = $("advUrl");
+    const webhookUrl = (advUrlEl && advUrlEl.value.trim()) || state.cfg.webhookUrl;
     const st = $("obStatus");
     if (!email || !email.includes("@")) return setStatus(st, "Vui lòng nhập đúng địa chỉ Gmail.", "err");
     $("sendOtpBtn").disabled = true; setStatus(st, "Đang gửi mã 6 số tới hộp thư Gmail của bạn...");
@@ -502,26 +767,32 @@ function initOnboarding() {
     finally { $("finishOnboardBtn").disabled = false; }
   };
 
-  $("advTokenBtn").onclick = async () => {
-    const webhookUrl = $("advUrl").value.trim() || state.cfg.webhookUrl, token = $("advToken").value.trim(), st = $("obStatus");
-    if (!webhookUrl || !token) return setStatus(st, "Điền đủ Webhook URL và Token.", "err");
-    $("advTokenBtn").disabled = true; setStatus(st, "Đang kết nối bằng Token...");
-    try {
-      const res = await postJson(webhookUrl, { action: "ping", token });
-      Object.assign(state.cfg, {
-        webhookUrl, token, ownerName: res.user.owner_name, email: res.user.email || "",
-        workspaceName: res.user.workspace_name, workspaceFolderId: res.user.workspace_folder_id || "",
-        workspaceFolderUrl: res.user.workspace_folder_url || "", spreadsheetUrl: res.user.spreadsheet_url || "",
-        role: res.user.role, aiTargets: res.user.ai_targets || ["antigravity"]
-      });
-      state.settingsAiTargets = new Set(state.cfg.aiTargets);
-      if (res.admin_config) { state.cfg.joinCode = res.admin_config.join_code; state.cfg.allowSelfSignup = res.admin_config.allow_self_signup; }
-      saveCfg();
-      showToast(`✅ Đã kết nối "${state.cfg.workspaceName}"!`);
-      finishToApp("capture");
-    } catch (err) { setStatus(st, `❌ ${escapeHtml(err.message)}`, "err"); }
-    finally { $("advTokenBtn").disabled = false; }
-  };
+  const advTokenBtn = $("advTokenBtn");
+  if (advTokenBtn && advTokenBtn.tagName !== "TEMPLATE") {
+    advTokenBtn.onclick = async () => {
+      const advUrlEl = $("advUrl"), advTokenEl = $("advToken");
+      const webhookUrl = (advUrlEl && advUrlEl.value.trim()) || state.cfg.webhookUrl;
+      const token = advTokenEl ? advTokenEl.value.trim() : "";
+      const st = $("obStatus");
+      if (!webhookUrl || !token) return setStatus(st, "Điền đủ Webhook URL và Token.", "err");
+      advTokenBtn.disabled = true; setStatus(st, "Đang kết nối bằng Token...");
+      try {
+        const res = await postJson(webhookUrl, { action: "ping", token });
+        Object.assign(state.cfg, {
+          webhookUrl, token, ownerName: res.user.owner_name, email: res.user.email || "",
+          workspaceName: res.user.workspace_name, workspaceFolderId: res.user.workspace_folder_id || "",
+          workspaceFolderUrl: res.user.workspace_folder_url || "", spreadsheetUrl: res.user.spreadsheet_url || "",
+          role: res.user.role, aiTargets: res.user.ai_targets || ["antigravity"]
+        });
+        state.settingsAiTargets = new Set(state.cfg.aiTargets);
+        if (res.admin_config) { state.cfg.joinCode = res.admin_config.join_code; state.cfg.allowSelfSignup = res.admin_config.allow_self_signup; }
+        saveCfg();
+        showToast(`✅ Đã kết nối "${state.cfg.workspaceName}"!`);
+        finishToApp("capture");
+      } catch (err) { setStatus(st, `❌ ${escapeHtml(err.message)}`, "err"); }
+      finally { advTokenBtn.disabled = false; }
+    };
+  }
 
   $("obCancelBtn").onclick = () => finishToApp("capture");
 }
@@ -530,7 +801,10 @@ async function handleIncoming() {
   const join = LUM_TAXONOMY.parseJoinHash(location.hash);
   if (join) {
     history.replaceState(null, "", location.pathname + location.search);
-    if (join.webhookUrl) { state.cfg.webhookUrl = join.webhookUrl; $("advUrl").value = join.webhookUrl; }
+    if (join.webhookUrl) {
+      state.cfg.webhookUrl = join.webhookUrl;
+      if ($("advUrl")) $("advUrl").value = join.webhookUrl;
+    }
     if (join.joinCode) { $("obJoinCode").value = join.joinCode; $("joinCodeWrap").classList.remove("hidden"); }
     showOnboardingStep(1, isReady());
     showToast("👋 Nhập Gmail của bạn để nhận mã đăng nhập & tự chọn Workspace riêng!");
@@ -577,7 +851,15 @@ async function handleIncoming() {
 document.addEventListener("DOMContentLoaded", async () => {
   loadCfg(); syncUi(); updateQueueBadges(); renderCapturePickers(); initVaultFilters(); populateFilterSubs(); setupVoiceNote(); initOnboarding();
   document.querySelectorAll(".nav-btn").forEach((b) => { b.onclick = () => switchView(b.dataset.view); });
+  document.querySelectorAll(".stat-box[data-stage]").forEach((btn) => {
+    btn.onclick = () => {
+      state.vaultStage = btn.dataset.stage || "ALL";
+      syncStageCards();
+      renderVaultList();
+    };
+  });
   $("urlInput").addEventListener("change", autoClassifyFromInputs);
+  $("textInput").addEventListener("change", autoClassifyFromInputs);
   $("pasteUrlBtn").onclick = async () => {
     try { const t = await navigator.clipboard.readText(); if (t) { const m = t.match(/https?:\/\/\S+/); if (m) $("urlInput").value = m[0]; else $("textInput").value = t; autoClassifyFromInputs(); } }
     catch (_) { showToast("Anh dán trực tiếp vào ô nhé."); }
@@ -585,17 +867,11 @@ document.addEventListener("DOMContentLoaded", async () => {
   $("fileInput").addEventListener("change", async (e) => { if (e.target.files[0]) await attachMediaFile(e.target.files[0], e.target.files[0].name); });
   $("clearFileBtn").onclick = () => { state.attachedFile = null; $("fileInput").value = ""; $("mediaPreview").classList.add("hidden"); $("clearFileBtn").classList.add("hidden"); };
   $("saveBtn").onclick = handleSave;
-  $("refreshVaultBtn").onclick = fetchVault;
+  $("refreshVaultBtn").onclick = () => fetchVault(false);
   $("vaultSearch").addEventListener("input", renderVaultList);
   $("filterSub").addEventListener("change", renderVaultList);
   $("filterTag").addEventListener("change", renderVaultList);
-  $("filterStatus").addEventListener("change", renderVaultList);
   $("filterWorkspace").addEventListener("change", renderVaultList);
-  $("retryQueueBtn").onclick = async () => {
-    const q = loadQueue(), rem = []; let ok = 0;
-    for (const it of q) { try { await apiPost(it.payload); ok++; } catch (_) { rem.push(it); } }
-    saveQueue(rem); showToast(`Đã gửi lại ${ok} mục.`); if (ok) fetchVault();
-  };
 
   $("renameWsBtn").onclick = async () => {
     const n = $("renameWsInput").value.trim(), st = $("renameStatus");
@@ -643,31 +919,25 @@ document.addEventListener("DOMContentLoaded", async () => {
     localStorage.removeItem("lum_learn_skill_cfg_v2");
     state.cfg = { webhookUrl: keepUrl, token: "", ownerName: "", email: "", workspaceName: "", workspaceFolderId: "", workspaceFolderUrl: "", spreadsheetUrl: "", role: "", aiTargets: ["antigravity"], joinCode: "", allowSelfSignup: true };
     state.vaultItems = [];
+    state.vaultStage = "ALL";
+    state.lastVaultSyncAt = 0;
     state.settingsAiTargets = new Set(["antigravity"]);
     $("obEmail").value = ""; $("obOtp").value = ""; $("obJoinCode").value = "";
     $("otpBox").classList.add("hidden"); $("joinCodeWrap").classList.add("hidden");
+    if ($("vaultSyncStatus")) $("vaultSyncStatus").textContent = "🔄 Tự đồng bộ 2 chiều với Kho & Skill";
+    if ($("vaultFilterSummary")) $("vaultFilterSummary").textContent = "";
+    syncStageCards();
     syncUi();
     showOnboardingStep(1, false);
   };
 
-  $("admAddGmailBtn").onclick = async () => {
-    const email = $("admAddEmail").value.trim(), name = $("admAddName").value.trim(), st = $("admAddStatus");
-    if (!email) return setStatus(st, "Nhập Gmail người thân.", "err");
-    try {
-      const r = await apiPost({ action: "admin_add_gmail", email, owner_name: name });
-      setStatus(st, `✅ ${escapeHtml(r.message)}`, "ok"); $("admAddEmail").value = ""; $("admAddName").value = "";
-    } catch (err) { setStatus(st, `❌ ${escapeHtml(err.message)}`, "err"); }
-  };
-  $("admSaveBtn").onclick = async () => {
-    const st = $("admStatus");
-    try { const r = await apiPost({ action: "admin_settings", join_code: $("admJoinCode").value.trim(), allow_self_signup: $("admAllowSignup").checked }); state.cfg.joinCode = r.join_code; state.cfg.allowSelfSignup = r.allow_self_signup; saveCfg(); setStatus(st, `✅ Đã lưu Join Code: ${escapeHtml(r.join_code)}`, "ok"); }
-    catch (err) { setStatus(st, `❌ ${escapeHtml(err.message)}`, "err"); }
-  };
-  $("makeJoinLinkBtn").onclick = () => {
-    $("inviteUrlText").textContent = LUM_TAXONOMY.buildJoinUrl(location.origin + location.pathname, state.cfg.webhookUrl, state.cfg.joinCode || "LUM2026");
-    $("inviteOutBox").classList.remove("hidden");
-  };
-  $("copyInviteBtn").onclick = async () => { try { await navigator.clipboard.writeText($("inviteUrlText").textContent); showToast("✅ Đã copy Link Mời!"); } catch (_) {} };
+  document.addEventListener("visibilitychange", () => { if (document.visibilityState === "visible") maybeAutoSyncVault(); });
+  window.addEventListener("focus", maybeAutoSyncVault);
+  setInterval(() => {
+    if (isReady() && document.visibilityState === "visible" && $("view-vault") && $("view-vault").classList.contains("active")) {
+      fetchVault(true);
+    }
+  }, 60000);
 
   if ("serviceWorker" in navigator) navigator.serviceWorker.register("./sw.js").catch(() => {});
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.deferredInstallPrompt = e; $("installBtn").classList.remove("hidden"); });

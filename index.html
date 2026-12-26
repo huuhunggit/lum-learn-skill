@@ -11,7 +11,7 @@
   <link rel="manifest" href="./manifest.webmanifest" />
   <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
   <link rel="icon" type="image/png" href="./icons/icon-192.png" />
-  <link rel="stylesheet" href="./styles.css?v=3.2" />
+  <link rel="stylesheet" href="./styles.css?v=4.0" />
 </head>
 <body>
   <div class="app-shell">
@@ -158,11 +158,12 @@
       <!-- TAB 2: GALLERY & HISTORY -->
       <section id="view-vault" class="view">
         <div class="stats-grid">
-          <div class="stat-box"><strong id="stTotal">0</strong><span>Tổng kho</span></div>
-          <div class="stat-box"><strong id="stInbox">0</strong><span>Mới lưu</span></div>
-          <div class="stat-box"><strong id="stAnalyzed">0</strong><span>Đã phân tích</span></div>
-          <div class="stat-box"><strong id="stDistilled">0</strong><span>Vào Skill</span></div>
+          <button type="button" class="stat-box active" data-stage="ALL"><strong id="stTotal">0</strong><span>Tổng kho</span></button>
+          <button type="button" class="stat-box" data-stage="PENDING"><strong id="stInbox">0</strong><span>Mới lưu</span></button>
+          <button type="button" class="stat-box" data-stage="ANALYZED"><strong id="stAnalyzed">0</strong><span>Đã phân tích</span></button>
+          <button type="button" class="stat-box" data-stage="DISTILLED"><strong id="stDistilled">0</strong><span>Đã vào Skill</span></button>
         </div>
+        <div class="sync-bar"><span id="vaultSyncStatus">🔄 Tự đồng bộ 2 chiều với Kho &amp; Skill</span><span id="vaultFilterSummary" class="muted-sm"></span></div>
 
         <div class="card filter-card">
           <div class="input-with-btn">
@@ -174,22 +175,10 @@
             <select id="filterSub"><option value="ALL">Mọi thể loại con</option></select>
             <select id="filterTag"><option value="ALL">Mọi kỹ năng</option></select>
           </div>
-          <div class="filter-row-2">
-            <select id="filterStatus">
-              <option value="ALL">Mọi trạng thái</option>
-              <option value="INBOX">Mới lưu</option>
-              <option value="MEDIA_READY">Đã sơ chế</option>
-              <option value="ANALYZED">Đã phân tích</option>
-              <option value="DISTILLED_TO_SKILL">Đã vào Skill</option>
-            </select>
-            <select id="filterWorkspace" class="hidden"><option value="ALL">Mọi Workspace</option></select>
-          </div>
+          <select id="filterWorkspace" class="hidden filter-ws-select"><option value="ALL">Mọi Workspace</option></select>
         </div>
 
-        <div id="queueBanner" class="banner-warn hidden">
-          <span id="queueBannerText">Có mục chờ gửi lại.</span>
-          <button id="retryQueueBtn" class="btn-mini">Gửi ngay</button>
-        </div>
+        <div id="queueSection" class="queue-section hidden"></div>
 
         <div id="vaultList" class="vault-list">
           <div class="empty-state">Bấm ↻ để tải dữ liệu Workspace.</div>
@@ -237,31 +226,6 @@
           </div>
           <div id="aiStatus" class="status-msg"></div>
         </div>
-
-        <div id="adminCard" class="card hidden">
-          <h2>👨‍👩‍👧 Quản trị — Thêm Gmail người thân (0 mã mời!)</h2>
-          <p class="hint">Thêm Gmail vào đây thì người thân chỉ cần gõ Gmail để đăng nhập &amp; tự chọn Workspace + AI riêng (Claude / ChatGPT / Antigravity).</p>
-          <input id="admAddEmail" type="email" placeholder="Gmail người thân (VD: emlan@gmail.com)" />
-          <div class="btn-row" style="margin-top:7px">
-            <input id="admAddName" type="text" placeholder="Tên (VD: Em Lan)" style="flex:1.2" />
-            <button id="admAddGmailBtn" class="btn-primary" style="flex:0.9">+ Mở quyền Gmail</button>
-          </div>
-          <div id="admAddStatus" class="status-msg"></div>
-
-          <div class="divider"></div>
-          <label for="admJoinCode">Mã mời dự phòng (Join Code)</label>
-          <input id="admJoinCode" type="text" placeholder="VD: LUM2026" />
-          <label class="toggle-line"><input id="admAllowSignup" type="checkbox" checked /> Cho phép Gmail mới tự đăng ký bằng Mã mời</label>
-          <div class="btn-row">
-            <button id="admSaveBtn" class="btn-ghost">Lưu cấu hình</button>
-            <button id="makeJoinLinkBtn" class="btn-primary">Copy Link Mời</button>
-          </div>
-          <div id="admStatus" class="status-msg"></div>
-          <div id="inviteOutBox" class="invite-out hidden">
-            <div id="inviteUrlText" class="invite-url"></div>
-            <button id="copyInviteBtn" class="btn-ghost">Copy Link Mời</button>
-          </div>
-        </div>
       </section>
     </main>
 
@@ -272,9 +236,10 @@
     </nav>
   </div>
 
-  <script src="./default-config.js?v=3.2"></script>
-  <script src="./google-drive-direct.js?v=3.2"></script>
-  <script src="./taxonomy.js?v=3.2"></script>
-  <script src="./app.js?v=3.2"></script>
+  <script src="./default-config.js?v=4.0"></script>
+  <script src="./google-drive-direct.js?v=4.0"></script>
+  <script src="./taxonomy.js?v=4.0"></script>
+  <script src="./smart-classifier.js?v=4.0"></script>
+  <script src="./app.js?v=4.0"></script>
 </body>
 </html>

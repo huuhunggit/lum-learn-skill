@@ -1,5 +1,5 @@
-/* LỤM LEARN SKILL PWA v3.2 — Service Worker */
-const CACHE_NAME = "lum-learn-skill-pwa-v3.2";
+/* LỤM LEARN SKILL PWA v4.0 — Service Worker */
+const CACHE_NAME = "lum-learn-skill-pwa-v4.0";
 const APP_SHELL = [
   "./",
   "./index.html",
@@ -7,6 +7,7 @@ const APP_SHELL = [
   "./default-config.js",
   "./google-drive-direct.js",
   "./taxonomy.js",
+  "./smart-classifier.js",
   "./app.js",
   "./manifest.webmanifest",
   "./icons/icon-192.png",
