@@ -98,7 +98,7 @@ function syncUi() {
     $("admJoinCode").value = state.cfg.joinCode || "LUM2026";
     $("admAllowSignup").checked = state.cfg.allowSelfSignup !== false;
   }
-  renderAiGrid("settingsAiGrid", state.settingsAiTargets, () => renderAiGrid("settingsAiGrid", state.settingsAiTargets, arguments.callee));
+  renderAiGrid("settingsAiGrid", state.settingsAiTargets);
 }
 
 function renderAiGrid(containerId, targetSet) {
@@ -637,7 +637,18 @@ document.addEventListener("DOMContentLoaded", async () => {
     $("syncSelfText").textContent = url; $("syncSelfOut").classList.remove("hidden");
   };
   $("copySyncSelfBtn").onclick = async () => { try { await navigator.clipboard.writeText($("syncSelfText").textContent); showToast("✅ Đã copy Link đồng bộ!"); } catch (_) {} };
-  $("switchAccountBtn").onclick = () => { $("obEmail").value = ""; $("otpBox").classList.add("hidden"); showOnboardingStep(1, true); };
+  $("switchAccountBtn").onclick = () => {
+    const keepUrl = state.cfg.webhookUrl || (globalThis.LUM_DEFAULT_CONFIG && globalThis.LUM_DEFAULT_CONFIG.webhookUrl) || "";
+    localStorage.removeItem(CFG_KEY);
+    localStorage.removeItem("lum_learn_skill_cfg_v2");
+    state.cfg = { webhookUrl: keepUrl, token: "", ownerName: "", email: "", workspaceName: "", workspaceFolderId: "", workspaceFolderUrl: "", spreadsheetUrl: "", role: "", aiTargets: ["antigravity"], joinCode: "", allowSelfSignup: true };
+    state.vaultItems = [];
+    state.settingsAiTargets = new Set(["antigravity"]);
+    $("obEmail").value = ""; $("obOtp").value = ""; $("obJoinCode").value = "";
+    $("otpBox").classList.add("hidden"); $("joinCodeWrap").classList.add("hidden");
+    syncUi();
+    showOnboardingStep(1, false);
+  };
 
   $("admAddGmailBtn").onclick = async () => {
     const email = $("admAddEmail").value.trim(), name = $("admAddName").value.trim(), st = $("admAddStatus");
@@ -662,5 +673,6 @@ document.addEventListener("DOMContentLoaded", async () => {
   window.addEventListener("beforeinstallprompt", (e) => { e.preventDefault(); state.deferredInstallPrompt = e; $("installBtn").classList.remove("hidden"); });
   $("installBtn").onclick = async () => { if (!state.deferredInstallPrompt) return; state.deferredInstallPrompt.prompt(); await state.deferredInstallPrompt.userChoice; state.deferredInstallPrompt = null; $("installBtn").classList.add("hidden"); };
 
+  window.addEventListener("hashchange", () => { if (location.hash.includes("join=") || location.hash.includes("setup=")) handleIncoming(); });
   await handleIncoming();
 });

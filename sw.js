@@ -1,5 +1,5 @@
 /* LỤM LEARN SKILL PWA v3.0 — Service Worker */
-const CACHE_NAME = "lum-learn-skill-pwa-v3";
+const CACHE_NAME = "lum-learn-skill-pwa-v3.1";
 const APP_SHELL = [
   "./",
   "./index.html",
