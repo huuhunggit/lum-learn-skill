@@ -1,7 +1,13 @@
-/* LỤM LEARN SKILL v2.0 — Shared Taxonomy & Invite Hash Codec (PWA) */
+/* LỤM LEARN SKILL v3.0 — Shared Taxonomy, AI Agents Catalog & Link Codec (PWA) */
 (function (root) {
   const LUM_TAXONOMY = {
     app_name: "LUM_LEARN_SKILL",
+    ai_targets: [
+      { id: "antigravity", label_vi: "Antigravity (Agent Lụm)", short: "ANTIGRAVITY", icon: "🚀", desc: "Tự nạp vào SKILL.md" },
+      { id: "codex", label_vi: "Codex CLI (ChatGPT)", short: "CODEX", icon: "⚡", desc: "Xuất AGENTS.md & Codex Skill" },
+      { id: "claude", label_vi: "Claude / Claude Code", short: "CLAUDE", icon: "🧠", desc: "Xuất CLAUDE.md & Project Knowledge" },
+      { id: "chatgpt", label_vi: "ChatGPT / Custom GPT", short: "CHATGPT", icon: "💬", desc: "Xuất gói Knowledge chuẩn ChatGPT" }
+    ],
     media_types: [
       { id: "VIDEO", label_vi: "Video", icon: "🎬" },
       { id: "IMAGE", label_vi: "Hình ảnh", icon: "🖼️" },
@@ -56,13 +62,8 @@
       { id: "#ai-prompt", label_vi: "Prompt AI" },
       { id: "#viral-strategy", label_vi: "Tư duy / Viral" }
     ],
-    statuses: {
-      INBOX: "Mới lưu",
-      MEDIA_READY: "Đã sơ chế",
-      ANALYZED: "Đã phân tích",
-      DISTILLED_TO_SKILL: "Đã vào Skill",
-      ARCHIVED: "Lưu trữ"
-    },
+    statuses: { INBOX: "Mới lưu", MEDIA_READY: "Đã sơ chế", ANALYZED: "Đã phân tích", DISTILLED_TO_SKILL: "Đã vào Skill", ARCHIVED: "Lưu trữ" },
+    aiLabel(id) { const f = this.ai_targets.find((a) => a.id === id); return f ? f.short : String(id || "").toUpperCase(); },
     detectSource(url) {
       const u = String(url || "").toLowerCase();
       if (/(facebook\.com|fb\.watch|fb\.com)/.test(u)) return "Facebook";
@@ -74,79 +75,32 @@
       return u ? "Web" : "Direct";
     },
     guessClassification(url, title, text) {
-      const u = String(url || "").toLowerCase();
-      const hay = `${title || ""} ${text || ""}`.toLowerCase();
-      if (/(youtube\.com\/shorts|tiktok\.com|facebook\.com\/reel|instagram\.com\/reel)/.test(u)) {
-        return { media_type: "VIDEO", sub_category: "tiktok_reels_shorts", skill_tags: ["#hook-title"] };
-      }
+      const u = String(url || "").toLowerCase(), hay = `${title || ""} ${text || ""}`.toLowerCase();
+      if (/(youtube\.com\/shorts|tiktok\.com|facebook\.com\/reel|instagram\.com\/reel)/.test(u)) return { media_type: "VIDEO", sub_category: "tiktok_reels_shorts", skill_tags: ["#hook-title"] };
       if (/(youtube\.com\/watch|youtu\.be)/.test(u)) {
         if (/trailer|teaser/.test(hay)) return { media_type: "VIDEO", sub_category: "trailer", skill_tags: ["#editing-pacing"] };
         if (/\bmv\b|music video|official video/.test(hay)) return { media_type: "VIDEO", sub_category: "mv", skill_tags: ["#cinematography-color"] };
         if (/tvc|commercial|quảng cáo/.test(hay)) return { media_type: "VIDEO", sub_category: "tvc_commercial", skill_tags: ["#editing-pacing"] };
         return { media_type: "VIDEO", sub_category: "youtube", skill_tags: ["#storytelling"] };
       }
-      if (/(pinterest\.|pin\.it)/.test(u)) {
-        return { media_type: "IMAGE", sub_category: "poster_keyvisual", skill_tags: ["#design-layout"] };
-      }
-      if (/(facebook\.com|fb\.com|threads\.net)/.test(u)) {
-        if (/fb\.watch|\/videos\/|\/reel/.test(u)) {
-          return { media_type: "VIDEO", sub_category: "social_viral", skill_tags: ["#hook-title"] };
-        }
-        return { media_type: "TEXT", sub_category: "facebook_post", skill_tags: ["#hook-title"] };
-      }
-      if (/\.(mp3|wav|m4a|flac|ogg)(\?|$)/.test(u) || /sfx|whoosh|riser|sound effect/.test(hay)) {
-        return { media_type: "AUDIO", sub_category: "sfx_transition_whoosh", skill_tags: ["#sound-sfx"] };
-      }
-      if (/\.(jpg|jpeg|png|webp|gif)(\?|$)/.test(u)) {
-        return { media_type: "IMAGE", sub_category: "ai_reference", skill_tags: ["#design-layout"] };
-      }
+      if (/(pinterest\.|pin\.it)/.test(u)) return { media_type: "IMAGE", sub_category: "poster_keyvisual", skill_tags: ["#design-layout"] };
+      if (/(facebook\.com|fb\.com|threads\.net)/.test(u)) return /fb\.watch|\/videos\/|\/reel/.test(u) ? { media_type: "VIDEO", sub_category: "social_viral", skill_tags: ["#hook-title"] } : { media_type: "TEXT", sub_category: "facebook_post", skill_tags: ["#hook-title"] };
+      if (/\.(mp3|wav|m4a|flac|ogg)(\?|$)/.test(u) || /sfx|whoosh|riser|sound effect/.test(hay)) return { media_type: "AUDIO", sub_category: "sfx_transition_whoosh", skill_tags: ["#sound-sfx"] };
+      if (/\.(jpg|jpeg|png|webp|gif)(\?|$)/.test(u)) return { media_type: "IMAGE", sub_category: "ai_reference", skill_tags: ["#design-layout"] };
       return { media_type: "TEXT", sub_category: "article_blog", skill_tags: ["#storytelling"] };
     },
     subLabel(mediaType, subId) {
-      const list = this.sub_categories[mediaType] || [];
-      const found = list.find((s) => s.id === subId);
-      return found ? found.label_vi : subId;
+      const f = (this.sub_categories[mediaType] || []).find((s) => s.id === subId);
+      return f ? f.label_vi : subId;
     },
-    _encodeObj(obj) {
-      return btoa(unescape(encodeURIComponent(JSON.stringify(obj))))
-        .replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, "");
+    _enc(obj) { return btoa(unescape(encodeURIComponent(JSON.stringify(obj)))).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/, ""); },
+    _dec(s) { let b = s.replace(/-/g, "+").replace(/_/g, "/"); while (b.length % 4) b += "="; return JSON.parse(decodeURIComponent(escape(atob(b)))); },
+    buildJoinUrl(base, webhookUrl, joinCode) { return `${String(base || "").replace(/#.*$/, "")}#join=${this._enc({ webhookUrl, joinCode })}`; },
+    buildSetupUrl(base, webhookUrl, token, ownerName, workspaceName, aiTargets, email) {
+      return `${String(base || "").replace(/#.*$/, "")}#setup=${this._enc({ webhookUrl, token, ownerName, workspaceName, aiTargets, email })}`;
     },
-    _decodeStr(b64url) {
-      let b64 = b64url.replace(/-/g, "+").replace(/_/g, "/");
-      while (b64.length % 4) b64 += "=";
-      return JSON.parse(decodeURIComponent(escape(atob(b64))));
-    },
-    buildJoinUrl(pwaBaseUrl, webhookUrl, joinCode) {
-      const base = String(pwaBaseUrl || "").trim().replace(/#.*$/, "");
-      return `${base}#join=${this._encodeObj({ webhookUrl: String(webhookUrl || "").trim(), joinCode: String(joinCode || "").trim() })}`;
-    },
-    buildSetupUrl(pwaBaseUrl, webhookUrl, token, ownerName, workspaceName) {
-      const base = String(pwaBaseUrl || "").trim().replace(/#.*$/, "");
-      return `${base}#setup=${this._encodeObj({
-        webhookUrl: String(webhookUrl || "").trim(),
-        token: String(token || "").trim(),
-        ownerName: String(ownerName || "").trim(),
-        workspaceName: String(workspaceName || "").trim()
-      })}`;
-    },
-    parseJoinHash(hash) {
-      const m = String(hash || "").match(/#join=([A-Za-z0-9_-]+)/);
-      if (!m) return null;
-      try {
-        const obj = this._decodeStr(m[1]);
-        if (obj && obj.webhookUrl) return obj;
-      } catch (_) {}
-      return null;
-    },
-    parseSetupHash(hash) {
-      const m = String(hash || "").match(/#setup=([A-Za-z0-9_-]+)/);
-      if (!m) return null;
-      try {
-        const obj = this._decodeStr(m[1]);
-        if (obj && obj.webhookUrl && obj.token) return obj;
-      } catch (_) {}
-      return null;
-    }
+    parseJoinHash(hash) { const m = String(hash || "").match(/#join=([A-Za-z0-9_-]+)/); if (!m) return null; try { const o = this._dec(m[1]); return o && o.webhookUrl ? o : null; } catch (_) { return null; } },
+    parseSetupHash(hash) { const m = String(hash || "").match(/#setup=([A-Za-z0-9_-]+)/); if (!m) return null; try { const o = this._dec(m[1]); return o && o.webhookUrl && o.token ? o : null; } catch (_) { return null; } }
   };
   root.LUM_TAXONOMY = LUM_TAXONOMY;
 })(typeof globalThis !== "undefined" ? globalThis : this);
