@@ -1,0 +1,262 @@
+<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
+  <meta name="theme-color" content="#0F172A" />
+  <meta name="apple-mobile-web-app-capable" content="yes" />
+  <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
+  <meta name="apple-mobile-web-app-title" content="Lụm Skill" />
+  <title>LỤM LEARN SKILL — Workspace Tư Liệu 1 Chạm</title>
+  <link rel="manifest" href="./manifest.webmanifest" />
+  <link rel="apple-touch-icon" href="./icons/apple-touch-icon.png" />
+  <link rel="icon" type="image/png" href="./icons/icon-192.png" />
+  <link rel="stylesheet" href="./styles.css" />
+</head>
+<body>
+  <header class="app-header">
+    <div class="brand-wrap">
+      <div class="brand-logo">LS</div>
+      <div>
+        <h1 id="headerTitle">LỤM LEARN SKILL</h1>
+        <p id="userSubtitle">Chưa thiết lập Workspace</p>
+      </div>
+    </div>
+    <div class="header-actions">
+      <span id="offlineBadge" class="pill-warn hidden">0 chờ</span>
+      <button id="installBtn" class="btn-chip hidden">Cài App</button>
+    </div>
+  </header>
+
+  <main class="container">
+    <div id="setupToast" class="toast hidden"></div>
+
+    <!-- AUTO-ONBOARDING WIZARD (First run / #join= / Switch Workspace) -->
+    <section id="view-onboarding" class="view hidden">
+      <div class="card hero-card">
+        <h2>🚀 Thiết lập Workspace riêng (15 giây)</h2>
+        <p class="hint">Tự cấu hình 1 lần ngay tại đây — tự tạo thư mục Drive theo <strong>tên Workspace bạn tự đặt</strong> và dùng mãi mãi!</p>
+      </div>
+
+      <div class="ob-tabs">
+        <button type="button" class="ob-tab active" data-ob="member">✨ Người mới</button>
+        <button type="button" class="ob-tab" data-ob="login">🔑 Có Token</button>
+        <button type="button" class="ob-tab" data-ob="admin">🏗️ Drive riêng</button>
+      </div>
+
+      <div id="ob-member" class="card ob-pane active">
+        <label for="obMemberName">Tên của bạn</label>
+        <input id="obMemberName" type="text" placeholder="VD: Anh Hùng / Em Lan" />
+
+        <label for="obMemberWs">Tên Workspace bạn muốn tự đặt</label>
+        <input id="obMemberWs" type="text" placeholder="VD: KHO_DESIGN_CUA_LAN" />
+
+        <label for="obJoinCode">Mã gia nhập (Join Code)</label>
+        <input id="obJoinCode" type="text" placeholder="VD: LUM2026" />
+
+        <label for="obMemberUrl">Webhook URL (tự điền khi mở link mời #join=)</label>
+        <input id="obMemberUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+
+        <button id="obMemberBtn" class="btn-primary" style="margin-top:12px">✨ Tạo Workspace &amp; Dùng ngay</button>
+      </div>
+
+      <div id="ob-login" class="card ob-pane">
+        <label for="obLoginUrl">Google Apps Script Webhook URL</label>
+        <input id="obLoginUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+
+        <label for="obLoginToken">Token cá nhân của bạn</label>
+        <input id="obLoginToken" type="password" placeholder="Dán Token riêng..." />
+
+        <button id="obLoginBtn" class="btn-primary" style="margin-top:12px">🔑 Kết nối Workspace</button>
+      </div>
+
+      <div id="ob-admin" class="card ob-pane">
+        <p class="hint">Dành cho chủ kho mới triển khai <code>Code.gs</code> trên tài khoản Google Drive riêng — App sẽ tự dựng cây thư mục + bảng Google Sheet + sinh Admin Token.</p>
+        <label for="obAdminUrl">Webhook URL (từ Google Apps Script của bạn)</label>
+        <input id="obAdminUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
+
+        <label for="obAdminName">Tên chủ kho</label>
+        <input id="obAdminName" type="text" placeholder="VD: Anh Hung" />
+
+        <label for="obAdminWs">Tên Workspace gốc tự đặt</label>
+        <input id="obAdminWs" type="text" placeholder="VD: LUM_LEARN_SKILL" />
+
+        <label for="obAdminJoinCode">Đặt Mã gia nhập cho người thân</label>
+        <input id="obAdminJoinCode" type="text" value="LUM2026" />
+
+        <button id="obAdminBtn" class="btn-primary" style="margin-top:12px">🏗️ Tự dựng kho Drive &amp; Dùng ngay</button>
+      </div>
+
+      <div id="obStatus" class="status-msg"></div>
+      <button id="obCancelBtn" class="btn-ghost full hidden" style="margin-top:8px">← Quay lại Workspace hiện tại</button>
+    </section>
+
+    <!-- TAB 1: CAPTURE -->
+    <section id="view-capture" class="view active">
+      <div id="sharedNotice" class="banner-info hidden">
+        <span>📲 Đã nhận nội dung vừa chia sẻ! Chọn nhanh loại rồi bấm Lưu.</span>
+      </div>
+
+      <div class="card">
+        <div class="field-row between">
+          <label for="urlInput">Link bài viết / Video / Ảnh</label>
+          <span id="detectedSource" class="source-pill">Direct</span>
+        </div>
+        <div class="input-with-btn">
+          <input id="urlInput" type="url" placeholder="Dán link Facebook, YouTube, TikTok, Pinterest..." />
+          <button id="pasteUrlBtn" type="button" class="btn-icon" title="Dán nhanh">📋</button>
+        </div>
+
+        <label for="titleInput">Tiêu đề</label>
+        <input id="titleInput" type="text" placeholder="Tự đặt hoặc nhập ngắn gọn..." />
+
+        <label>Loại nội dung</label>
+        <div id="captureTypeGrid" class="type-grid"></div>
+
+        <label for="captureSubSelect">Thể loại chi tiết</label>
+        <select id="captureSubSelect"></select>
+
+        <label>Kỹ năng muốn học (chọn nhanh)</label>
+        <div id="captureTagGrid" class="chip-grid"></div>
+
+        <div class="field-row between">
+          <label for="noteInput">Ghi chú ý định học (bấm 🎤 để nói)</label>
+          <button id="voiceBtn" type="button" class="btn-voice">🎤 Nói 3s</button>
+        </div>
+        <input id="noteInput" type="text" placeholder="VD: Học chuyển cảnh 5s đầu, cách đặt tiêu đề, SFX riser..." />
+
+        <label for="textInput">Nội dung chữ / Caption (nếu có)</label>
+        <textarea id="textInput" rows="3" placeholder="Dán đoạn chữ hay từ Facebook / Web..."></textarea>
+
+        <label>Đính kèm file ảnh / nhạc / SFX từ máy (tùy chọn)</label>
+        <div class="file-picker">
+          <input id="fileInput" type="file" accept="image/*,audio/*,video/*" />
+          <button id="clearFileBtn" type="button" class="btn-link hidden">Xóa file</button>
+        </div>
+        <div id="mediaPreview" class="media-preview hidden"></div>
+
+        <div class="rating-bar">
+          <span>Độ tâm đắc:</span>
+          <div id="captureStars" class="stars"></div>
+        </div>
+
+        <button id="saveBtn" class="btn-primary">⚡ Lưu vào Workspace</button>
+        <div id="captureStatus" class="status-msg"></div>
+      </div>
+    </section>
+
+    <!-- TAB 2: GALLERY & HISTORY -->
+    <section id="view-vault" class="view">
+      <div class="stats-grid">
+        <div class="stat-box"><strong id="stTotal">0</strong><span>Tổng kho</span></div>
+        <div class="stat-box"><strong id="stInbox">0</strong><span>Mới lưu</span></div>
+        <div class="stat-box"><strong id="stAnalyzed">0</strong><span>Đã phân tích</span></div>
+        <div class="stat-box"><strong id="stDistilled">0</strong><span>Vào Skill</span></div>
+      </div>
+
+      <div class="card filter-card">
+        <div class="input-with-btn">
+          <input id="vaultSearch" type="search" placeholder="Tìm theo tiêu đề, ghi chú, tag, link..." />
+          <button id="refreshVaultBtn" class="btn-icon" title="Tải lại">↻</button>
+        </div>
+        <div id="vaultTypePills" class="pill-row"></div>
+        <div class="filter-row-2">
+          <select id="filterSub"><option value="ALL">Mọi thể loại con</option></select>
+          <select id="filterTag"><option value="ALL">Mọi kỹ năng</option></select>
+        </div>
+        <div class="filter-row-2">
+          <select id="filterStatus">
+            <option value="ALL">Mọi trạng thái</option>
+            <option value="INBOX">Mới lưu</option>
+            <option value="MEDIA_READY">Đã sơ chế</option>
+            <option value="ANALYZED">Đã phân tích</option>
+            <option value="DISTILLED_TO_SKILL">Đã vào Skill</option>
+          </select>
+          <select id="filterWorkspace" class="hidden">
+            <option value="ALL">Mọi Workspace</option>
+          </select>
+        </div>
+      </div>
+
+      <div id="queueBanner" class="banner-warn hidden">
+        <span id="queueBannerText">Có mục chờ gửi lại.</span>
+        <button id="retryQueueBtn" class="btn-mini">Gửi ngay</button>
+      </div>
+
+      <div id="vaultList" class="vault-list">
+        <div class="empty-state">Bấm ↻ để tải dữ liệu Workspace.</div>
+      </div>
+    </section>
+
+    <!-- TAB 3: WORKSPACE & SETTINGS -->
+    <section id="view-settings" class="view">
+      <div class="card">
+        <div class="field-row between">
+          <h2 id="wsCardName" style="margin:0">Workspace</h2>
+          <span id="wsRoleBadge" class="source-pill">MEMBER</span>
+        </div>
+        <p id="wsCardOwner" class="hint" style="margin-top:4px"></p>
+        <div class="v-links" style="margin-top:6px">
+          <a id="wsDriveLink" href="#" target="_blank" class="hidden">Mở thư mục Drive ↗</a>
+          <a id="wsSheetLink" href="#" target="_blank" class="hidden">Mở Google Sheet ↗</a>
+        </div>
+
+        <label for="renameWsInput" style="margin-top:14px">Đổi tên Workspace của bạn</label>
+        <div class="input-with-btn">
+          <input id="renameWsInput" type="text" placeholder="Tên Workspace mới..." />
+          <button id="renameWsBtn" class="btn-ghost" style="width:auto;padding:0 14px">Đổi</button>
+        </div>
+        <div id="renameStatus" class="status-msg"></div>
+
+        <div class="btn-row" style="margin-top:12px">
+          <button id="syncSelfBtn" class="btn-primary">📲 Đồng bộ sang máy khác</button>
+          <button id="switchWsBtn" class="btn-ghost">Đổi / Tạo mới</button>
+        </div>
+        <div id="syncSelfOut" class="invite-out hidden">
+          <div id="syncSelfText" class="invite-url"></div>
+          <button id="copySyncSelfBtn" class="btn-ghost">Copy Link Đồng Bộ</button>
+        </div>
+      </div>
+
+      <div id="adminCard" class="card hidden">
+        <h2>👨‍👩‍👧 Quản trị Chủ kho — Mời người thân tự tạo Workspace</h2>
+        <p class="hint">Người mới mở Link Mời dưới đây sẽ <strong>tự đặt tên Workspace riêng ngay trên giao diện</strong> (15 giây, không cần bạn sửa Sheet tay!). File của họ tự tách vào <code>07_WORKSPACES/</code>.</p>
+        <label for="admJoinCode">Mã gia nhập (Join Code)</label>
+        <input id="admJoinCode" type="text" placeholder="VD: LUM2026" />
+        <label class="toggle-line">
+          <input id="admAllowSignup" type="checkbox" checked /> Cho phép người mới tự tạo Workspace trên App
+        </label>
+        <div class="btn-row">
+          <button id="admSaveBtn" class="btn-ghost">Lưu cấu hình</button>
+          <button id="makeJoinLinkBtn" class="btn-primary">Tạo Link Mời 1 Chạm</button>
+        </div>
+        <div id="admStatus" class="status-msg"></div>
+        <div id="inviteOutBox" class="invite-out hidden">
+          <div id="inviteUrlText" class="invite-url"></div>
+          <button id="copyInviteBtn" class="btn-ghost">Copy Link Mời (#join=)</button>
+        </div>
+      </div>
+
+      <div class="card guide-card">
+        <h2>📱 Cách dùng 1 chạm trên điện thoại</h2>
+        <div class="guide-block">
+          <strong>Android:</strong> Mở bằng Chrome → menu <code>⋮</code> → <strong>Cài đặt ứng dụng</strong>. Từ đó lướt FB/TikTok/YT/Pinterest chỉ cần bấm <strong>Chia sẻ → Lụm Skill</strong>!
+        </div>
+        <div class="guide-block">
+          <strong>iPhone (iOS):</strong> Mở bằng Safari → <strong>Share → Thêm vào MH chính</strong> để xem kho. Để Share 1 chạm từ app FB/TikTok/YT/Pinterest, cài phím tắt theo file <code>IOS_SHORTCUT_GUIDE.md</code> trong <code>99_INSTALL_PACK</code>.
+        </div>
+      </div>
+    </section>
+  </main>
+
+  <nav id="bottomNav" class="bottom-nav">
+    <button class="nav-btn active" data-view="capture"><span class="nav-ico">⚡</span><span>Lưu nhanh</span></button>
+    <button class="nav-btn" data-view="vault"><span class="nav-ico">🗂️</span><span>Kho &amp; Lịch sử</span></button>
+    <button class="nav-btn" data-view="settings"><span class="nav-ico">⚙️</span><span>Workspace</span></button>
+  </nav>
+
+  <script src="./default-config.js"></script>
+  <script src="./taxonomy.js"></script>
+  <script src="./app.js"></script>
+</body>
+</html>
