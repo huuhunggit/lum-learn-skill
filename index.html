@@ -44,10 +44,10 @@
         <!-- STEP 1: SIMPLE GMAIL LOGIN -->
         <div id="ob-step-1" class="card ob-step active">
           <h2>👋 Đăng nhập bằng Gmail cá nhân</h2>
-          <p class="hint">Chỉ cần nhập Gmail — app sẽ tự quét thư mục Google Drive và nạp cấu hình AI riêng của bạn.</p>
+          <p class="hint">Nhập địa chỉ Gmail đã được cấp quyền để nhận mã đăng nhập. Mã có hiệu lực trong 5 phút.</p>
 
           <label for="obEmail">Gmail của bạn</label>
-          <input id="obEmail" type="email" autocomplete="email" placeholder="VD: hoanghuuhungmedia@gmail.com" />
+          <input id="obEmail" type="email" autocomplete="email" placeholder="tenban@gmail.com" />
 
           <div id="joinCodeWrap" class="hidden">
             <label for="obJoinCode">Mã mời gia đình (chỉ hỏi 1 lần cho Gmail mới)</label>
@@ -65,16 +65,10 @@
             </div>
           </div>
 
-          <details class="adv-details">
-            <summary>Tùy chọn nâng cao (Token / Drive tự host)</summary>
-            <div class="adv-body">
-              <label for="advUrl">Webhook URL (Apps Script)</label>
-              <input id="advUrl" type="url" placeholder="https://script.google.com/macros/s/.../exec" />
-              <label for="advToken">Đăng nhập nhanh bằng Token</label>
-              <input id="advToken" type="password" placeholder="Dán Token riêng..." />
-              <button id="advTokenBtn" type="button" class="btn-ghost full" style="margin-top:8px">🔑 Kết nối bằng Token</button>
-            </div>
-          </details>
+          <!-- Keep DOM hooks for cached app.js clients. Gmail OTP is the only sign-in UI. -->
+          <input type="hidden" id="advUrl" />
+          <input type="hidden" id="advToken" disabled />
+          <template id="advTokenBtn"></template>
         </div>
 
         <!-- STEP 2: AUTO-EXTRACTED GOOGLE DRIVE WORKSPACE PICKER -->
